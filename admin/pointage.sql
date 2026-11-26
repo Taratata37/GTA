@@ -31,11 +31,11 @@ WITH cte AS (
  AND CAST(per.IdPromotion AS TEXT) = sqlpage.cookie('IdPromotion')
  AND ($admin = '1' OR equ.IdDoyenne = CAST($iddoy AS INTEGER))
   
-  ORDER BY upper(nom), prenom, per.IdPersonne
 )
-SELECT kind,id,nom,groupe,
+SELECT kind,id,nom,prenom,groupe,
 GROUP_CONCAT(sac.NomSacrement )AS accompagnement
 FROM cte
 LEFT JOIN Demander dem  ON dem.idPersonne = cte.id
   LEFT JOIN Sacrement sac ON sac.IdSacrement = dem.IdSacrement
-GROUP BY kind,Id,nom,groupe;
+GROUP BY kind,Id,nom,prenom,groupe
+ORDER BY upper(nom);

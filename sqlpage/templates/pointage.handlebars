@@ -60,7 +60,7 @@
         doc.setFontSize(8.5); doc.setFont('helvetica', 'bold');
         let nomTxt = nom;
         let w = doc.getTextWidth(nomTxt);
-        const maxNom = 92; // mm disponibles jusqu'à la colonne groupe
+        const maxNom = 82; // mm disponibles jusqu'à la colonne groupe
         while (w > maxNom && nomTxt.length > 2) { nomTxt = nomTxt.slice(0, -2) + '…'; w = doc.getTextWidth(nomTxt); }
         doc.text(nomTxt, 26, ty);
         doc.setFont('helvetica', 'normal');
@@ -71,8 +71,8 @@
         doc.text(preTxt, 26 + w, ty);
         // Groupe et accompagnement en 7,5
         doc.setFontSize(7.5);
-        doc.text(q.groupe, 122, ty);
-        doc.text(String(q.acc || ''), 142, ty, { maxWidth: 56 });
+        doc.text(q.groupe, 102, ty);
+        doc.text(String(q.acc || ''), 132, ty, { maxWidth: 56 });
         doc.setFontSize(7); doc.setTextColor(120);
         doc.text('n°' + q.id, 200, y0 + PT.rowH / 2 + 1, { align: 'right' }); doc.setTextColor(0);
       });
