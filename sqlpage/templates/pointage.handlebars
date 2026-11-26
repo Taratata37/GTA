@@ -1,0 +1,230 @@
+{{!-- Composant « pointage » : feuille PDF (défaut) ou lecture de feuille scannée (scan = 1).
+      Propriétés : section, promotion, scan. Lignes : kind ('p' personne | 'e' évènement), id, nom, prenom, groupe. --}}
+<div id="pt-root" data-mode="{{#if scan}}scan{{else}}sheet{{/if}}" data-section="{{section}}" data-promotion="{{promotion}}">
+  {{#each_row}}<i hidden class="pt-row" data-k="{{kind}}" data-id="{{id}}" data-nom="{{nom}}" data-prenom="{{prenom}}" data-groupe="{{groupe}}"></i>{{/each_row}}
+  <div id="pt-ui" class="my-3"></div>
+</div>
+{{#if scan}}
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" nonce="{{@csp_nonce}}"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" nonce="{{@csp_nonce}}"></script>
+{{else}}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" nonce="{{@csp_nonce}}"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js" nonce="{{@csp_nonce}}"></script>
+{{/if}}
+<script nonce="{{@csp_nonce}}">
+(function () {
+  'use strict';
+  // Géométrie de la feuille (mm, A4 portrait) — partagée par la génération et la lecture
+  const PT = { W: 210, H: 297, M: 8, corners: [[8, 8], [194, 8], [8, 281], [194, 281]],
+               rowY0: 50, rowH: 9, rows: 24, boxX: 14, boxS: 6, inset: 1.3 };
+  const centers = PT.corners.map(([x, y]) => [x + PT.M / 2, y + PT.M / 2]);
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const slug = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const root = $('pt-root'), ui = $('pt-ui');
+  const rows = [...root.querySelectorAll('.pt-row')].map((e) => ({ k: e.dataset.k, id: Number(e.dataset.id) || e.dataset.id, nom: e.dataset.nom, prenom: e.dataset.prenom, groupe: e.dataset.groupe }));
+
+  /* ---------- Génération du PDF ---------- */
+  function drawQR(doc, text, x, y, size) {
+    const qr = qrcode(0, 'L'); qr.addData(text); qr.make();
+    const n = qr.getModuleCount(), c = size / n;
+    doc.setFillColor(0, 0, 0);
+    for (let r = 0; r < n; r++) for (let k = 0; k < n; k++)
+      if (qr.isDark(r, k)) doc.rect(x + k * c, y + r * c, c + 0.02, c + 0.02, 'F');
+  }
+  function generate(people) {
+    const section = root.dataset.section, promotion = root.dataset.promotion;
+    const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+    const pages = Math.max(1, Math.ceil(people.length / PT.rows));
+    for (let p = 0; p < pages; p++) {
+      if (p) doc.addPage();
+      const chunk = people.slice(p * PT.rows, (p + 1) * PT.rows);
+      doc.setFillColor(0, 0, 0);
+      PT.corners.forEach(([x, y]) => doc.rect(x, y, PT.M, PT.M, 'F'));
+      drawQR(doc, 'PT1|' + (p + 1) + '/' + pages + '|' + chunk.map((q) => q.id).join(','), 162, 10, 28);
+      doc.setTextColor(0); doc.setFont('helvetica', 'bold'); doc.setFontSize(16);
+      doc.text('Feuille de pointage', 14, 22);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+      doc.text('Section : ' + section + '   —   Promotion : ' + promotion, 14, 30);
+      doc.text('Évènement : ______________________   Date : ____ / ____ / ________', 14, 39);
+      doc.setFontSize(8);
+      doc.text('Page ' + (p + 1) + '/' + pages + ' — ' + chunk.length + ' participant(s)', 14, 46);
+      doc.setLineWidth(0.1); doc.setDrawColor(150);
+      chunk.forEach((q, i) => {
+        const y0 = PT.rowY0 + i * PT.rowH, ty = y0 + PT.rowH / 2 + 1.3, nom = q.nom.toUpperCase();
+        doc.line(10, y0 + PT.rowH, 200, y0 + PT.rowH);
+        doc.setDrawColor(0); doc.setLineWidth(0.4);
+        doc.rect(PT.boxX, y0 + (PT.rowH - PT.boxS) / 2, PT.boxS, PT.boxS);
+        doc.setDrawColor(150); doc.setLineWidth(0.1);
+        doc.setFontSize(10); doc.setFont('helvetica', 'bold'); doc.text(nom, 26, ty);
+        const w = doc.getTextWidth(nom);
+        doc.setFont('helvetica', 'normal'); doc.text(' ' + q.prenom, 26 + w, ty);
+        doc.text(q.groupe, 135, ty);
+        doc.setFontSize(7); doc.setTextColor(120);
+        doc.text('n°' + q.id, 200, y0 + PT.rowH / 2 + 1, { align: 'right' }); doc.setTextColor(0);
+      });
+      doc.setFontSize(8);
+      doc.text('Cochez la case des personnes présentes (croix ou trait franc, sans déborder). Ne pas plier ni rogner les coins.', 14, 272);
+    }
+    doc.save('pointage-' + slug(section) + '-' + slug(promotion) + '.pdf');
+  }
+  function initSheet() {
+    const people = rows.filter((r) => r.k === 'p');
+    ui.innerHTML = '<div class="card card-body"><div class="mb-2"><b>' + esc(root.dataset.section) + ' — ' + esc(root.dataset.promotion)
+      + '</b> : ' + people.length + ' participant(s)</div><div><button id="pt-generate" class="btn btn-primary"' + (people.length ? '' : ' disabled')
+      + '>Générer la feuille PDF</button> <a class="btn btn-link" href="scan-pointage.sql">Enregistrer une feuille scannée</a></div></div>';
+    $('pt-generate').addEventListener('click', () => generate(people));
+  }
+
+  /* ---------- Lecture d'une feuille scannée ---------- */
+  function newCanvas(w, h) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
+    return c;
+  }
+  function rotate(c, deg) {
+    if (!deg) return c;
+    const half = deg === 180, r = newCanvas(half ? c.width : c.height, half ? c.height : c.width), x = r.getContext('2d');
+    x.translate(r.width / 2, r.height / 2); x.rotate(deg * Math.PI / 180); x.drawImage(c, -c.width / 2, -c.height / 2);
+    return r;
+  }
+  function readQR(c) {
+    for (const deg of [0, 180, 90, 270]) {
+      const rc = rotate(c, deg), im = rc.getContext('2d').getImageData(0, 0, rc.width, rc.height);
+      const code = jsQR(im.data, rc.width, rc.height, { inversionAttempts: 'dontInvert' });
+      if (code && code.data.startsWith('PT1|'))
+        return { canvas: rc, ids: code.data.split('|')[2].split(',').filter(Boolean).map(Number) };
+    }
+    throw new Error('QR code illisible (page non reconnue)');
+  }
+  function binarize(c) {
+    const { data, width: w, height: h } = c.getContext('2d').getImageData(0, 0, c.width, c.height);
+    const g = new Uint8Array(w * h), hist = new Array(256).fill(0);
+    for (let i = 0; i < w * h; i++) { const v = (data[4 * i] * 0.299 + data[4 * i + 1] * 0.587 + data[4 * i + 2] * 0.114) | 0; g[i] = v; hist[v]++; }
+    let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+    let sB = 0, wB = 0, max = 0, t = 128;
+    for (let i = 0; i < 256; i++) {
+      wB += hist[i]; if (!wB) continue; const wF = w * h - wB; if (!wF) break;
+      sB += i * hist[i]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) ** 2;
+      if (v > max) { max = v; t = i; }
+    }
+    return { g, t, w, h };
+  }
+  function findMarker(B, x0, y0, x1, y1, cx, cy) {
+    const { g, t, w } = B, exp = w * PT.M / PT.W, seen = new Uint8Array(B.w * B.h); let best = null;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const s = y * w + x; if (seen[s] || g[s] >= t) continue;
+      const st = [s]; seen[s] = 1; let n = 0, sx = 0, sy = 0, mnx = x, mxx = x, mny = y, mxy = y;
+      while (st.length) {
+        const q = st.pop(), qx = q % w, qy = (q / w) | 0; n++; sx += qx; sy += qy;
+        if (qx < mnx) mnx = qx; if (qx > mxx) mxx = qx; if (qy < mny) mny = qy; if (qy > mxy) mxy = qy;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = qx + dx, ny = qy + dy; if (nx < x0 || nx >= x1 || ny < y0 || ny >= y1) continue;
+          const k = ny * w + nx; if (!seen[k] && g[k] < t) { seen[k] = 1; st.push(k); }
+        }
+      }
+      const bw = mxx - mnx + 1, bh = mxy - mny + 1;
+      if (bw > exp * 0.4 && bw < exp * 2.5 && bh > exp * 0.4 && bh < exp * 2.5 && n / (bw * bh) > 0.75 && Math.abs(bw / bh - 1) < 0.4) {
+        const d = Math.hypot(sx / n - cx, sy / n - cy); if (!best || d < best.d) best = { x: sx / n, y: sy / n, d };
+      }
+    }
+    return best;
+  }
+  function homography(src, dst) {
+    const A = [];
+    for (let i = 0; i < 4; i++) {
+      const [X, Y] = src[i], [u, v] = dst[i];
+      A.push([X, Y, 1, 0, 0, 0, -u * X, -u * Y, u]); A.push([0, 0, 0, X, Y, 1, -v * X, -v * Y, v]);
+    }
+    for (let c = 0; c < 8; c++) {
+      let p = c; for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+      [A[c], A[p]] = [A[p], A[c]];
+      for (let r = 0; r < 8; r++) { if (r === c) continue; const f = A[r][c] / A[c][c]; for (let k = c; k < 9; k++) A[r][k] -= f * A[c][k]; }
+    }
+    const h = A.map((r, i) => r[8] / r[i]);
+    return (X, Y) => { const d = h[6] * X + h[7] * Y + 1; return [(h[0] * X + h[1] * Y + h[2]) / d, (h[3] * X + h[4] * Y + h[5]) / d]; };
+  }
+  function analyze(src) {
+    const { canvas, ids } = readQR(src), B = binarize(canvas), { w, h } = B;
+    const ww = Math.round(w * 0.3), wh = Math.round(h * 0.3);
+    const wins = [[0, 0], [w - ww, 0], [0, h - wh], [w - ww, h - wh]], cs = [[0, 0], [w, 0], [0, h], [w, h]];
+    const pts = wins.map(([x0, y0], i) => findMarker(B, x0, y0, x0 + ww, y0 + wh, cs[i][0], cs[i][1]));
+    if (pts.some((p) => !p)) throw new Error('repères noirs des 4 coins introuvables (page tronquée ?)');
+    const map = homography(centers, pts.map((p) => [p.x, p.y])), N = 7;
+    return ids.map((id, i) => {
+      const top = PT.rowY0 + i * PT.rowH + (PT.rowH - PT.boxS) / 2, inner = PT.boxS - 2 * PT.inset; let dark = 0;
+      for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) {
+        const [u, v] = map(PT.boxX + PT.inset + inner * (a + 0.5) / N, top + PT.inset + inner * (b + 0.5) / N);
+        const ix = Math.round(u), iy = Math.round(v);
+        if (ix >= 0 && iy >= 0 && ix < w && iy < h && B.g[iy * w + ix] < B.t) dark++;
+      }
+      return { id, ratio: dark / (N * N) };
+    });
+  }
+  async function toCanvases(file) {
+    const MAX = 2800;
+    if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise, out = [];
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const pg = await pdf.getPage(i), v1 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: MAX / Math.max(v1.width, v1.height) });
+        const c = newCanvas(Math.round(vp.width), Math.round(vp.height));
+        await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+        out.push({ c, label: file.name + ' p.' + i });
+      }
+      return out;
+    }
+    const bmp = await createImageBitmap(file), k = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
+    const c = newCanvas(Math.round(bmp.width * k), Math.round(bmp.height * k));
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    return [{ c, label: file.name }];
+  }
+
+  function initScan() {
+    const names = {}; rows.filter((r) => r.k === 'p').forEach((r) => { names[r.id] = (r.nom.toUpperCase() + ' ' + r.prenom).trim(); });
+    const today = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+    ui.innerHTML = '<form method="post" id="scan-form" class="card card-body"><div class="row g-3">'
+      + '<div class="col-md-4"><label class="form-label">Date</label><input type="date" name="date" class="form-control" required value="' + today + '"></div>'
+      + '<div class="col-md-8"><label class="form-label">Évènement</label><select name="evt" class="form-select" required><option value="">— choisir —</option>'
+      + rows.filter((r) => r.k === 'e').map((r) => '<option value="' + esc(r.id) + '">' + esc(r.nom) + '</option>').join('') + '</select></div>'
+      + '<div class="col-12"><label class="form-label">Feuille(s) scannée(s) (image ou PDF)</label>'
+      + '<input type="file" id="sc-file" class="form-control" accept="image/*,application/pdf" multiple></div></div>'
+      + '<div id="sc-status" class="small text-secondary mt-3"></div><div id="sc-result" class="mt-2"></div>'
+      + '<input type="hidden" name="ids" id="sc-ids"><div class="mt-3"><button type="submit" id="sc-save" class="btn btn-primary" disabled>Enregistrer les pointages</button> '
+      + '<a href="pointage.sql" class="btn btn-link">Retour</a></div></form>';
+    const res = new Map(), THRESH = 0.12;
+    function render() {
+      const list = [...res.entries()];
+      $('sc-result').innerHTML = list.length ? '<table class="table table-sm"><thead><tr><th>Présent</th><th>Personne</th><th>Lecture</th></tr></thead><tbody>'
+        + list.map(([id, r]) => '<tr><td><input type="checkbox" class="form-check-input sc-cb" data-id="' + id + '"' + (r.checked ? ' checked' : '') + '></td><td>'
+          + esc(names[id] || 'Personne n°' + id + ' (hors périmètre)') + '</td><td class="text-secondary">'
+          + Math.round(r.ratio * 100) + ' %' + (r.ratio > 0.04 && r.ratio < 0.25 ? ' <span class="badge bg-warning-lt">à vérifier</span>' : '') + '</td></tr>').join('')
+        + '</tbody></table>' : '';
+      $('sc-save').disabled = !list.length;
+      document.querySelectorAll('.sc-cb').forEach((cb) => cb.addEventListener('change', () => { res.get(Number(cb.dataset.id)).checked = cb.checked; }));
+    }
+    $('sc-file').addEventListener('change', async (e) => {
+      res.clear(); $('sc-status').textContent = 'Analyse en cours…'; const log = [];
+      for (const f of e.target.files) {
+        try {
+          for (const { c, label } of await toCanvases(f)) {
+            try {
+              const r = analyze(c);
+              r.forEach(({ id, ratio }) => { const old = res.get(id); res.set(id, { ratio: old ? Math.max(old.ratio, ratio) : ratio, checked: (old && old.checked) || ratio >= THRESH }); });
+              log.push('✓ ' + esc(label) + ' : ' + r.length + ' personnes lues');
+            } catch (err) { log.push('✗ ' + esc(label) + ' : ' + esc(err.message)); }
+          }
+        } catch (err) { log.push('✗ ' + esc(f.name) + ' : ' + esc(err.message)); }
+      }
+      $('sc-status').innerHTML = log.join('<br>'); render();
+    });
+    $('scan-form').addEventListener('submit', (e) => {
+      const ids = [...res.entries()].filter(([, r]) => r.checked).map(([id]) => id);
+      if (!ids.length) { e.preventDefault(); alert('Aucune personne cochée.'); return; }
+      $('sc-ids').value = ids.join(',');
+    });
+  }
+
+  if (root.dataset.mode === 'scan') initScan(); else initSheet();
+})();
+</script>
