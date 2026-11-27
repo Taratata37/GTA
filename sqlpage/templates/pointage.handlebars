@@ -103,10 +103,15 @@
   }
   function readQR(c) {
     for (const deg of [0, 180, 90, 270]) {
-      const rc = rotate(c, deg), im = rc.getContext('2d').getImageData(0, 0, rc.width, rc.height);
-      const code = jsQR(im.data, rc.width, rc.height, { inversionAttempts: 'dontInvert' });
-      if (code && code.data.startsWith('PT1|'))
-        return { canvas: rc, ids: code.data.split('|')[2].split(',').filter(Boolean).map(Number) };
+      const rc = rotate(c, deg), ctx = rc.getContext('2d');
+      // page entière, puis zone haut-droite (le QR y est imprimé) : plus fiable sur les scans haute résolution
+      const zones = [[0, 0, rc.width, rc.height], [Math.round(rc.width * 0.5), 0, rc.width - Math.round(rc.width * 0.5), Math.round(rc.height * 0.3)]];
+      for (const [x, y, zw, zh] of zones) {
+        const im = ctx.getImageData(x, y, zw, zh);
+        const code = jsQR(im.data, zw, zh, { inversionAttempts: 'dontInvert' });
+        if (code && code.data.startsWith('PT1|'))
+          return { canvas: rc, ids: code.data.split('|')[2].split(',').filter(Boolean).map(Number) };
+      }
     }
     throw new Error('QR code illisible (page non reconnue)');
   }
@@ -163,16 +168,30 @@
     const wins = [[0, 0], [w - ww, 0], [0, h - wh], [w - ww, h - wh]], cs = [[0, 0], [w, 0], [0, h], [w, h]];
     const pts = wins.map(([x0, y0], i) => findMarker(B, x0, y0, x0 + ww, y0 + wh, cs[i][0], cs[i][1]));
     if (pts.some((p) => !p)) throw new Error('repères noirs des 4 coins introuvables (page tronquée ?)');
-    const map = homography(centers, pts.map((p) => [p.x, p.y])), N = 7;
-    return ids.map((id, i) => {
-      const top = PT.rowY0 + i * PT.rowH + (PT.rowH - PT.boxS) / 2, inner = PT.boxS - 2 * PT.inset; let dark = 0;
-      for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) {
-        const [u, v] = map(PT.boxX + PT.inset + inner * (a + 0.5) / N, top + PT.inset + inner * (b + 0.5) / N);
-        const ix = Math.round(u), iy = Math.round(v);
-        if (ix >= 0 && iy >= 0 && ix < w && iy < h && B.g[iy * w + ix] < B.t) dark++;
+    const map = homography(centers, pts.map((p) => [p.x, p.y])), N = 15;
+    const gray = (X, Y) => { const [u, v] = map(X, Y), ix = Math.round(u), iy = Math.round(v); return (ix >= 0 && iy >= 0 && ix < w && iy < h) ? B.g[iy * w + ix] : null; };
+    const out = ids.map((id, i) => {
+      const top = PT.rowY0 + i * PT.rowH + (PT.rowH - PT.boxS) / 2, inner = PT.boxS - 2 * PT.inset;
+      // Niveau de gris du papier autour de la case (hors cadre), pour un seuil local adapté à l'encre utilisée
+      const ref = [];
+      for (let a = 0; a < 12; a++) for (let b = 0; b < 12; b++) {
+        const X = PT.boxX - 2.5 + (PT.boxS + 5) * (a + 0.5) / 12, Y = top - 2.5 + (PT.boxS + 5) * (b + 0.5) / 12;
+        if (X > PT.boxX - 0.6 && X < PT.boxX + PT.boxS + 0.6 && Y > top - 0.6 && Y < top + PT.boxS + 0.6) continue;
+        const g = gray(X, Y); if (g !== null) ref.push(g);
       }
-      return { id, ratio: dark / (N * N) };
+      ref.sort((p, q) => p - q);
+      const paper = ref.length ? ref[Math.floor(ref.length * 0.8)] : 255;
+      const lim = Math.min(Math.max(B.t, paper * 0.7), paper * 0.85);
+      let dark = 0;
+      for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) {
+        const g = gray(PT.boxX + PT.inset + inner * (a + 0.5) / N, top + PT.inset + inner * (b + 0.5) / N);
+        if (g !== null && g < lim) dark++;
+      }
+      const poly = [[PT.boxX + PT.inset, top + PT.inset], [PT.boxX + PT.inset + inner, top + PT.inset], [PT.boxX + PT.inset + inner, top + PT.inset + inner], [PT.boxX + PT.inset, top + PT.inset + inner]].map(([X, Y]) => map(X, Y));
+      return { id, ratio: dark / (N * N), poly };
     });
+    out.dbg = { canvas, pts };
+    return out;
   }
   async function toCanvases(file) {
     const MAX = 2800;
@@ -202,28 +221,39 @@
       + rows.filter((r) => r.k === 'e').map((r) => '<option value="' + esc(r.id) + '">' + esc(r.nom) + '</option>').join('') + '</select></div>'
       + '<div class="col-12"><label class="form-label">Feuille(s) scannée(s) (image ou PDF)</label>'
       + '<input type="file" id="sc-file" class="form-control" accept="image/*,application/pdf" multiple></div></div>'
-      + '<div id="sc-status" class="small text-secondary mt-3"></div><div id="sc-result" class="mt-2"></div>'
+      + '<div id="sc-status" class="small text-secondary mt-3"></div><div id="sc-result" class="mt-2"></div><div id="sc-debug"></div>'
       + '<input type="hidden" name="ids" id="sc-ids"><div class="mt-3"><button type="submit" id="sc-save" class="btn btn-primary" disabled>Enregistrer les pointages</button> '
       + '<a href="pointage.sql" class="btn btn-link">Retour</a></div></form>';
-    const res = new Map(), THRESH = 0.12;
+    const res = new Map(), THRESH = 0.10;
+    function addDebug(label, r) {
+      const dbg = r.dbg, W = 720, k = W / dbg.canvas.width, cv = document.createElement('canvas');
+      cv.width = W; cv.height = Math.round(dbg.canvas.height * k); cv.style.maxWidth = '100%';
+      const x = cv.getContext('2d'); x.drawImage(dbg.canvas, 0, 0, cv.width, cv.height); x.lineWidth = 1.5;
+      dbg.pts.forEach((p) => { x.strokeStyle = '#d6336c'; x.beginPath(); x.arc(p.x * k, p.y * k, 6, 0, 7); x.stroke(); });
+      r.forEach((b) => { x.strokeStyle = b.ratio >= THRESH ? '#2f9e44' : '#e03131'; x.beginPath();
+        b.poly.forEach(([u, v], i) => (i ? x.lineTo(u * k, v * k) : x.moveTo(u * k, v * k))); x.closePath(); x.stroke(); });
+      const d = document.createElement('details'); d.className = 'mt-2';
+      d.innerHTML = '<summary class="small">Zones lues : ' + esc(label) + ' (vert = coché, rouge = vide, cercles roses = repères de coin)</summary>';
+      d.appendChild(cv); $('sc-debug').appendChild(d);
+    }
     function render() {
       const list = [...res.entries()];
       $('sc-result').innerHTML = list.length ? '<table class="table table-sm"><thead><tr><th>Présent</th><th>Personne</th><th>Lecture</th></tr></thead><tbody>'
-        + list.map(([id, r]) => '<tr><td><input type="checkbox" class="form-check-input sc-cb" data-id="' + id + '"' + (r.checked ? ' checked' : '') + '></td><td>'
-          + esc(names[id] || 'Personne n°' + id + ' (hors périmètre)') + '</td><td class="text-secondary">'
+        + list.map(([id, r]) => '<tr><td><input type="checkbox" class="form-check-input sc-cb" data-id="' + id + '"' + (r.checked ? ' checked' : '') + (id in names ? '' : ' disabled') + '></td><td>'
+          + (id in names ? esc(names[id]) + ' <span class="text-secondary small">n°' + id + '</span>' : 'Personne n°' + id + ' <span class="badge bg-red-lt">introuvable ou hors de votre périmètre</span>') + '</td><td class="text-secondary">'
           + Math.round(r.ratio * 100) + ' %' + (r.ratio > 0.04 && r.ratio < 0.25 ? ' <span class="badge bg-warning-lt">à vérifier</span>' : '') + '</td></tr>').join('')
         + '</tbody></table>' : '';
       $('sc-save').disabled = !list.length;
       document.querySelectorAll('.sc-cb').forEach((cb) => cb.addEventListener('change', () => { res.get(Number(cb.dataset.id)).checked = cb.checked; }));
     }
     $('sc-file').addEventListener('change', async (e) => {
-      res.clear(); $('sc-status').textContent = 'Analyse en cours…'; const log = [];
+      res.clear(); $('sc-debug').innerHTML = ''; $('sc-status').textContent = 'Analyse en cours…'; const log = [];
       for (const f of e.target.files) {
         try {
           for (const { c, label } of await toCanvases(f)) {
             try {
-              const r = analyze(c);
-              r.forEach(({ id, ratio }) => { const old = res.get(id); res.set(id, { ratio: old ? Math.max(old.ratio, ratio) : ratio, checked: (old && old.checked) || ratio >= THRESH }); });
+              const r = analyze(c); addDebug(label, r);
+              r.forEach(({ id, ratio }) => { const old = res.get(id); res.set(id, { ratio: old ? Math.max(old.ratio, ratio) : ratio, checked: (id in names) && ((old && old.checked) || ratio >= THRESH) }); });
               log.push('✓ ' + esc(label) + ' : ' + r.length + ' personnes lues');
             } catch (err) { log.push('✗ ' + esc(label) + ' : ' + esc(err.message)); }
           }
