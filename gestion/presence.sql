@@ -4,6 +4,9 @@ WHERE NOT EXISTS (
     FROM v_sessions_valides
     WHERE jeton = sqlpage.cookie('jeton_session')
 );
+-- Pas de section/promotion active : retour à l'accueil pour la choisir
+SELECT 'redirect' AS component, '../index.sql?alerte=promotion' AS link
+WHERE sqlpage.cookie('IdSection') IS NULL OR sqlpage.cookie('IdPromotion') IS NULL;
 
 select 'dynamic' as component, sqlpage.run_sql('common_header.sql') as properties;
 	

@@ -20,7 +20,12 @@ WHERE :IdSection IS NOT NULL OR :IdPromotion IS NOT NULL;
 
 select 'dynamic' as component, sqlpage.run_sql('common_header.sql') as properties;
 
-
+SELECT 'alert' AS component,
+    'Section et promotion requises' AS title,
+    'Pour accéder à ce menu, vous devez d''abord choisir une section et une promotion, puis valider.' AS description,
+    'alert-triangle' AS icon,
+    'warning' AS color
+WHERE $alerte = 'promotion';
 
 
 

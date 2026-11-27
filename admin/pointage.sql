@@ -3,7 +3,7 @@ SELECT 'redirect' AS component, '../login' AS link
 WHERE NOT EXISTS (SELECT 1 FROM v_sessions_valides WHERE jeton = sqlpage.cookie('jeton_session'));
 
 -- Pas de section/promotion active : retour à l'accueil pour la choisir
-SELECT 'redirect' AS component, '../index.sql' AS link
+SELECT 'redirect' AS component, '../index.sql?alerte=promotion' AS link
 WHERE sqlpage.cookie('IdSection') IS NULL OR sqlpage.cookie('IdPromotion') IS NULL;
 
 -- Périmètre : admin (session sans doyenné) = tout, sinon le doyenné de la session

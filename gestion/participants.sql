@@ -1,5 +1,6 @@
-SELECT 'redirect' AS component, '../index.sql' AS link
-WHERE sqlpage.cookie('IdSection') IS NULL;
+-- Pas de section/promotion active : retour à l'accueil pour la choisir
+SELECT 'redirect' AS component, '../index.sql?alerte=promotion' AS link
+WHERE sqlpage.cookie('IdSection') IS NULL OR sqlpage.cookie('IdPromotion') IS NULL;
 
 SELECT 'redirect' AS component, '../login.sql' AS link
 WHERE NOT EXISTS (
