@@ -102,15 +102,23 @@
     return r;
   }
   function readQR(c) {
+    const SCALES = [1, 0.6, 0.4, 0.3, 0.2];   // jsQR échoue si les modules sont trop gros en pixels
     for (const deg of [0, 180, 90, 270]) {
-      const rc = rotate(c, deg), ctx = rc.getContext('2d');
-      // page entière, puis zone haut-droite (le QR y est imprimé) : plus fiable sur les scans haute résolution
-      const zones = [[0, 0, rc.width, rc.height], [Math.round(rc.width * 0.5), 0, rc.width - Math.round(rc.width * 0.5), Math.round(rc.height * 0.3)]];
+      const rc = rotate(c, deg);
+      // page entière, puis zone haut-droite (le QR y est imprimé)
+      const zones = [[0, 0, rc.width, rc.height],
+        [Math.round(rc.width * 0.5), 0, rc.width - Math.round(rc.width * 0.5), Math.round(rc.height * 0.3)]];
       for (const [x, y, zw, zh] of zones) {
-        const im = ctx.getImageData(x, y, zw, zh);
-        const code = jsQR(im.data, zw, zh, { inversionAttempts: 'dontInvert' });
-        if (code && code.data.startsWith('PT1|'))
-          return { canvas: rc, ids: code.data.split('|')[2].split(',').filter(Boolean).map(Number) };
+        for (const k of SCALES) {
+          const w = Math.max(1, Math.round(zw * k)), h = Math.max(1, Math.round(zh * k));
+          const t = newCanvas(w, h), tx = t.getContext('2d', { willReadFrequently: true });
+          tx.imageSmoothingEnabled = true; tx.imageSmoothingQuality = 'high';
+          tx.drawImage(rc, x, y, zw, zh, 0, 0, w, h);
+          const im = tx.getImageData(0, 0, w, h);
+          const code = jsQR(im.data, w, h, { inversionAttempts: 'dontInvert' });
+          if (code && code.data.startsWith('PT1|'))
+            return { canvas: rc, ids: code.data.split('|')[2].split(',').filter(Boolean).map(Number) };
+        }
       }
     }
     throw new Error('QR code illisible (page non reconnue)');
