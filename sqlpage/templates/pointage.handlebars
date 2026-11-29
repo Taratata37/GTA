@@ -333,16 +333,6 @@
     return ref.length ? ref[Math.floor(ref.length * 0.8)] : 255;    // 80e centile = papier clair
   }
 
-
-//converti le ratio d'encre en niveau de confiance.
-const interpreteInkRatio = (ratio) => {
-  const u = (ratio * 100 - 27) / 10;
-  return 1/2 * (1 + u / Math.cbrt(1 + Math.abs(u) ** 3)) - 0.005;
-};
-
-
-
-
   // Proportion de pixels « encrés » à l'intérieur d'une case (grille N×N d'échantillons)
   const INK_GRID = 15;
   function inkRatio(gray, top, B) {
@@ -356,8 +346,8 @@ const interpreteInkRatio = (ratio) => {
     return dark / (INK_GRID * INK_GRID);
   }
 
-  // Analyse complète d'une page : QR -> repères -> recalage -> taux d'encre par case.
-  // Renvoie { boxes: [{ id, ratio, poly }], canvas, corners } (poly/corners : pixels, pour l'affichage de contrôle).
+  // Analyse complète d'une page : QR -> repères -> recalage -> score de confiance par case.
+  // Renvoie { boxes: [{ id, score, poly }], canvas, corners } (poly/corners : pixels, pour l'affichage de contrôle).
   function analyze(src) {
     const { canvas, ids } = readQR(src), B = binarize(canvas), { w, h } = B;
     const corners = locateCorners(B);
@@ -369,7 +359,7 @@ const interpreteInkRatio = (ratio) => {
     const boxes = ids.map((id, i) => {
       const top = boxTop(i), x0 = PT.boxX + PT.inset, y0 = top + PT.inset, s = PT.boxS - 2 * PT.inset;
       const poly = [[x0, y0], [x0 + s, y0], [x0 + s, y0 + s], [x0, y0 + s]].map(([X, Y]) => map(X, Y));
-      return { id, ratio: interpreteInkRatio(inkRatio(gray, top, B)), poly };
+      return { id, score: inkToScore(inkRatio(gray, top, B)), poly };
     });
     return { boxes, canvas, corners };
   }
@@ -378,8 +368,17 @@ const interpreteInkRatio = (ratio) => {
    * 3. MODE « SCAN » — c) interface
    * ===================================================================== */
 
-  const CHECKED_RATIO = 0.075;                          // au-delà : case considérée cochée
-  const REVIEW_RANGE = [0.04, 0.22];                   // zone d'incertitude : « à vérifier »
+  // Score de confiance « case cochée » (0–1) à partir du taux d'encre brut (0–1).
+  // Sigmoïde algébrique centrée sur INK_CENTER % d'encre, de largeur ~INK_WIDTH points.
+  // À recalibrer si le matériel d'écriture ou de numérisation change.
+  const INK_CENTER = 27, INK_WIDTH = 10;
+  const inkToScore = (ink) => {
+    const u = (ink * 100 - INK_CENTER) / INK_WIDTH;
+    return 0.5 * (1 + u / Math.cbrt(1 + Math.abs(u) ** 3)) - 0.005;   // -0.005 : une case vide affiche 0 %
+  };
+
+  const CHECKED_SCORE = 0.075;          // au-delà : case considérée cochée (≈ 16 % d'encre)
+  const REVIEW_SCORE = [0.04, 0.22];    // zone d'incertitude « à vérifier » (≈ 12,5–21 % d'encre)
 
   function scanFormHtml(today) {
     const options = events.map((r) => '<option value="' + esc(r.id) + '">' + esc(r.nom) + '</option>').join('');
@@ -395,13 +394,13 @@ const interpreteInkRatio = (ratio) => {
 
   function resultRowHtml(id, r, names) {
     const known = id in names;
-    const [lo, hi] = REVIEW_RANGE;
+    const [lo, hi] = REVIEW_SCORE;
     const who = known
       ? esc(names[id]) + ' <span class="text-secondary small">n°' + id + '</span>'
       : 'Personne n°' + id + ' <span class="badge bg-red-lt">introuvable ou hors de votre périmètre</span>';
-    const warn = r.ratio > lo && r.ratio < hi ? ' <span class="badge bg-warning-lt">à vérifier</span>' : '';
+    const warn = r.score > lo && r.score < hi ? ' <span class="badge bg-warning-lt">à vérifier</span>' : '';
     return '<tr><td><input type="checkbox" class="form-check-input sc-cb" data-id="' + id + '"' + (r.checked ? ' checked' : '') + (known ? '' : ' disabled') + '></td>'
-      + '<td>' + who + '</td><td class="text-secondary">' + Math.round(r.ratio * 100) + ' %' + warn + '</td></tr>';
+      + '<td>' + who + '</td><td class="text-secondary">' + Math.round(r.score * 100) + ' %' + warn + '</td></tr>';
   }
 
   // Dessine la page lue avec les zones analysées (vert = coché, rouge = vide) et les repères de coin
@@ -412,7 +411,7 @@ const interpreteInkRatio = (ratio) => {
     x.strokeStyle = '#d6336c';
     corners.forEach((p) => { x.beginPath(); x.arc(p.x * k, p.y * k, 6, 0, 2 * Math.PI); x.stroke(); });
     boxes.forEach((b) => {
-      x.strokeStyle = b.ratio >= CHECKED_RATIO ? '#2f9e44' : '#e03131';
+      x.strokeStyle = b.score >= CHECKED_SCORE ? '#2f9e44' : '#e03131';
       x.beginPath();
       b.poly.forEach(([u, v], i) => (i ? x.lineTo(u * k, v * k) : x.moveTo(u * k, v * k)));
       x.closePath(); x.stroke();
@@ -430,13 +429,13 @@ const interpreteInkRatio = (ratio) => {
     const today = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);   // date locale AAAA-MM-JJ
     ui.innerHTML = scanFormHtml(today);
 
-    const results = new Map();   // id -> { ratio, checked } ; fusionne les pages et fichiers (meilleur taux d'encre gardé)
+    const results = new Map();   // id -> { score, checked } ; fusionne les pages et fichiers (meilleur score gardé)
 
-    function addResult(id, ratio) {
+    function addResult(id, score) {
       const old = results.get(id);
       results.set(id, {
-        ratio: old ? Math.max(old.ratio, ratio) : ratio,
-        checked: (id in names) && ((old && old.checked) || ratio >= CHECKED_RATIO)
+        score: old ? Math.max(old.score, score) : score,
+        checked: (id in names) && ((old && old.checked) || score >= CHECKED_SCORE)
       });
     }
 
@@ -458,7 +457,7 @@ const interpreteInkRatio = (ratio) => {
             try {
               const r = analyze(c);
               $('sc-debug').appendChild(debugView(label, r));
-              r.boxes.forEach(({ id, ratio }) => addResult(id, ratio));
+              r.boxes.forEach(({ id, score }) => addResult(id, score));
               log.push('✓ ' + esc(label) + ' : ' + r.boxes.length + ' personnes lues');
             } catch (err) { log.push('✗ ' + esc(label) + ' : ' + esc(err.message)); }
           }
