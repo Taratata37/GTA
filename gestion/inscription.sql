@@ -8,6 +8,10 @@ WHERE NOT EXISTS (
     WHERE jeton = sqlpage.cookie('jeton_session')
 );
 
+-- Pas de section/promotion active : retour à l'accueil pour la choisir
+SELECT 'redirect' AS component, '../index.sql?alerte=promotion' AS link
+WHERE sqlpage.cookie('IdSection') IS NULL OR sqlpage.cookie('IdPromotion') IS NULL;
+
 -- ============================================================
 -- 2. Valeurs normalisées (calculées une seule fois)
 -- ============================================================
