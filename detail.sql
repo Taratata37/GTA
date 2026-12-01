@@ -396,7 +396,7 @@ select
               AND IdDoyenne IS NULL
         )
         THEN char(10) || char(10)
-        || 'L''opération suivante est irrémédiable. Aucune confirmation ne sera demandée ! '
+        || 'L''opération suivante est irrémédiable (une confirmation sera demandée). '
         || 'Cliquez [🗑️ici](/admin/suppr_utilisateur.sql?IdPersonne=' || $id || ') '
         || 'pour retirer définitivement l''utilisateur du système ainsi que toutes ses dépendances.'
         ELSE ''

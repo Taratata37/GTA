@@ -30,19 +30,10 @@ WHERE IdPromotion = CAST(:IdPromotion AS INTEGER)
  
 -- =============================================
 -- TRAITEMENT : Suppression d'une promotion
--- (supprime d'abord les personnes rattachées)
+-- Une seule instruction, donc atomique : le trigger trg_promotion_suppr_personnes
+-- (migration 024) supprime d'abord les personnes de la promotion, qui suppriment
+-- à leur tour leurs présences, formalités et accompagnements.
 -- =============================================
-DELETE FROM Remplir
-WHERE IdPersonne IN (
-    SELECT IdPersonne FROM PERSONNE
-    WHERE IdPromotion = CAST(:IdPromotion AS INTEGER)
-)
-  AND :action = 'supprimer';
-
-DELETE FROM PERSONNE
-WHERE IdPromotion = CAST(:IdPromotion AS INTEGER)
-  AND :action = 'supprimer';
- 
 DELETE FROM PROMOTION
 WHERE IdPromotion = CAST(:IdPromotion AS INTEGER)
   AND :action = 'supprimer';

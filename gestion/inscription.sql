@@ -40,19 +40,13 @@ END;
 -- 3. Détection des doublons (seulement tant qu'aucun choix n'a été fait)
 --    même téléphone OU même courriel OU même couple nom + prénom
 --    (accents et casse ignorés ; nom ou nom de jeune fille comparés aux deux colonnes existantes)
+--    Les fiches existantes sont normalisées par la vue v_personne_cle (migration 025) ;
+--    seule la saisie (3 valeurs) est normalisée ici, avec la MÊME table de correspondance.
 -- ============================================================
 SET doublons = CASE
     WHEN $valide IS NOT NULL AND :choix IS NULL THEN (
-        WITH RECURSIVE brut(id, champ, val) AS (
-            -- id 0 = la saisie ; les autres = fiches existantes
-            SELECT 0, 'prenom', :prenom
-            UNION ALL SELECT 0, 'nom', $nom_personne
-            UNION ALL SELECT 0, 'nomjf', $nom_jf
-            UNION ALL SELECT IdPersonne, 'prenom', PrenomPersonne FROM Personne
-            UNION ALL SELECT IdPersonne, 'nom', NomPersonne FROM Personne
-            UNION ALL SELECT IdPersonne, 'nomjf', NomJfPersonne FROM Personne
-        ),
-        -- table de correspondance des caractères accentués (majuscules et minuscules)
+        WITH RECURSIVE
+        -- table de correspondance des caractères accentués : identique à celle de 025_vue_personne_cle_v2.sql
         accents(i, src, dst) AS (
             VALUES
                 (1,'à','A'), (2,'â','A'), (3,'ä','A'), (4,'á','A'), (5,'ã','A'), (6,'å','A'), (7,'À','A'), (8,'Â','A'),
@@ -64,31 +58,34 @@ SET doublons = CASE
                 (49,'Ú','U'), (50,'Ù','U'), (51,'ÿ','Y'), (52,'ý','Y'), (53,'Ý','Y'), (54,'œ','OE'), (55,'Œ','OE'), (56,'æ','AE'),
                 (57,'Æ','AE'), (58,'ß','SS')
         ),
-        -- pliage récursif : un remplacement par itération
-        plie(i, id, champ, val) AS (
-            SELECT 0, id, champ, UPPER(val) FROM brut
+        brut(champ, val) AS (
+            SELECT 'prenom', UPPER(:prenom)
+            UNION ALL SELECT 'nom',   UPPER($nom_personne)
+            UNION ALL SELECT 'nomjf', UPPER($nom_jf)
+        ),
+        -- pliage récursif : un remplacement par itération (3 lignes seulement)
+        plie(i, champ, val) AS (
+            SELECT 0, champ, val FROM brut
             UNION ALL
-            SELECT plie.i + 1, plie.id, plie.champ, REPLACE(plie.val, accents.src, accents.dst)
+            SELECT plie.i + 1, plie.champ, REPLACE(plie.val, accents.src, accents.dst)
             FROM plie JOIN accents ON accents.i = plie.i + 1
         ),
-        cle AS (
-            SELECT id,
+        saisie AS (
+            SELECT
                 MAX(CASE WHEN champ = 'prenom' THEN k END) AS prenom,
                 MAX(CASE WHEN champ = 'nom'    THEN k END) AS nom,
                 MAX(CASE WHEN champ = 'nomjf'  THEN k END) AS nomjf
-            FROM (SELECT id, champ, NULLIF(TRIM(val), '') AS k FROM plie WHERE i = 58)
-            GROUP BY id
+            FROM (SELECT champ, NULLIF(TRIM(val), '') AS k FROM plie WHERE i = 58)
         )
-        SELECT json_group_array(p.IdPersonne)
-        FROM Personne p
-        JOIN cle e ON e.id = p.IdPersonne
-        JOIN cle n ON n.id = 0
-        WHERE NULLIF(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(p.TelephonePersonne, ' ', ''), '.', ''), '-', ''), '/', ''), '+33', '0'), '') = $cle_tel
-           OR NULLIF(LOWER(TRIM(p.CourrielPersonne)), '') = $cle_courriel
+        SELECT json_group_array(k.IdPersonne)
+        FROM v_personne_cle k
+        CROSS JOIN saisie n
+        WHERE k.cle_tel      = $cle_tel
+           OR k.cle_courriel = $cle_courriel
            OR (
-                e.prenom = n.prenom
-                AND (   e.nom   IN (n.nom, n.nomjf)
-                     OR e.nomjf IN (n.nom, n.nomjf))
+                k.cle_prenom = n.prenom
+                AND (   k.cle_nom   IN (n.nom, n.nomjf)
+                     OR k.cle_nomjf IN (n.nom, n.nomjf))
               )
     )
 END;
