@@ -221,16 +221,19 @@ WHERE
 SELECT
     '#form_modal_validerpresence' as link,
     'lime' as color,
-
     'Valider la présence ...' as title
-    WHERE EXISTS (
+WHERE EXISTS (
     SELECT 1
     FROM v_sessions_valides scn
-    LEFT JOIN Personne per ON per.IdPersonne = $id
-    LEFT JOIN Equipe equ ON equ.IdEquipe = per.IdEquipe
-    WHERE jeton = sqlpage.cookie('jeton_session')
+    WHERE scn.jeton = sqlpage.cookie('jeton_session')
     AND (
         scn.IdDoyenne IS NULL                        -- admin : accès à tout
+        OR EXISTS (                                  -- doyenné : si baptême demandé
+            SELECT 1
+            FROM demander dem
+            INNER JOIN Sacrement sac ON dem.IdSacrement = sac.IdSacrement
+            WHERE dem.IdPersonne = $id AND sac.NomSacrement = 'Baptême'
+        )
     )
 );
 select 
