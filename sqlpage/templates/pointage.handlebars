@@ -1,7 +1,7 @@
 {{!-- Composant « pointage » : feuille PDF (défaut) ou lecture de feuille scannée (scan = 1).
       Propriétés : section, promotion, scan. Lignes : kind ('p' personne | 'e' évènement), id, nom, prenom, groupe, accompagnement. --}}
 <div id="pt-root" data-mode="{{#if scan}}scan{{else}}sheet{{/if}}" data-section="{{section}}" data-promotion="{{promotion}}">
-  {{#each_row}}<i hidden class="pt-row" data-k="{{kind}}" data-id="{{id}}" data-nom="{{nom}}" data-prenom="{{prenom}}" data-groupe="{{groupe}}" data-accompagnement="{{accompagnement}}"></i>{{/each_row}}
+  {{#each_row}}<i hidden class="pt-row" data-k="{{kind}}" data-id="{{id}}" data-nom="{{nom}}" data-prenom="{{prenom}}" data-groupe="{{groupe}}" data-accompagnement="{{accompagnement}}" data-venu="{{deja_venu}}"></i>{{/each_row}}
   <div id="pt-ui" class="my-3"></div>
 </div>
 {{#if scan}}
@@ -56,7 +56,8 @@
     nom: e.dataset.nom,
     prenom: e.dataset.prenom,
     groupe: e.dataset.groupe,
-    acc: e.dataset.accompagnement || ''
+    acc: e.dataset.accompagnement || '',
+    venu: e.dataset.venu
   }));
   const people = rows.filter((r) => r.k === KIND.PERSON);
   const events = rows.filter((r) => r.k === KIND.EVENT);
@@ -122,18 +123,33 @@
     doc.text('n°' + q.id, 200, midY + 1, { align: 'right' }); doc.setTextColor(0);
   }
 
+    // Découpe en pages : nouvelle page si la page est pleine ou si l'on change de groupe
+  function paginate(list) {
+    const chunks = [];
+    let chunk = [];
+    list.forEach((q) => {
+      if (chunk.length && (chunk.length >= PT.rows || q.venu !== chunk[0].venu)) {
+        chunks.push(chunk);
+        chunk = [];
+      }
+      chunk.push(q);
+    });
+    chunks.push(chunk);               // dernière page (vide si aucune personne)
+    return chunks;
+  }
+
   function generate() {
     const section = root.dataset.section, promotion = root.dataset.promotion;
     const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
-    const pages = Math.max(1, Math.ceil(people.length / PT.rows));
-    for (let p = 0; p < pages; p++) {
+    const chunks = paginate(people);
+    const pages = chunks.length;
+    chunks.forEach((chunk, p) => {
       if (p) doc.addPage();
-      const chunk = people.slice(p * PT.rows, (p + 1) * PT.rows);
       drawPageFrame(doc, { section, promotion, page: p + 1, pages, chunk });
       chunk.forEach((q, i) => drawRow(doc, q, i));
       doc.setFontSize(8);
       doc.text('Cochez la case des personnes présentes (croix ou trait franc, sans déborder). Ne pas plier ni rogner les coins.', 14, 272);
-    }
+    });
     doc.save('pointage-' + slug(section) + '-' + slug(promotion) + '.pdf');
   }
 

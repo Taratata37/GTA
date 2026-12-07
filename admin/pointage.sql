@@ -16,26 +16,31 @@ SELECT 'pointage' AS component,
   (SELECT NomSection FROM Section WHERE IdSection = CAST(sqlpage.cookie('IdSection') AS INTEGER)) AS section,
   (SELECT NomPromotion FROM Promotion WHERE IdPromotion = CAST(sqlpage.cookie('IdPromotion') AS INTEGER)) AS promotion;
 
+
 WITH cte AS (
   SELECT 'p' AS kind,
-        per.IdPersonne AS id,
-        COALESCE(NULLIF(per.NomPersonne, ''), per.NomJfPersonne, '') AS nom,
-        COALESCE(per.PrenomPersonne, '') AS prenom,
-        doy.NomDoyenne  AS groupe
+         per.IdPersonne AS id,
+         COALESCE(NULLIF(per.NomPersonne, ''), per.NomJfPersonne, '') AS nom,
+         COALESCE(per.PrenomPersonne, '') AS prenom,
+         doy.NomDoyenne AS groupe,
+         EXISTS (
+           SELECT 1
+           FROM Venir ven
+           WHERE ven.IdPersonne = per.IdPersonne
+         ) AS deja_venu
   FROM Personne per
   LEFT JOIN Equipe  equ ON equ.IdEquipe  = per.IdEquipe
   LEFT JOIN Doyenne doy ON doy.IdDoyenne = equ.IdDoyenne
-  
-
- WHERE CAST(per.IdSection   AS TEXT) = sqlpage.cookie('IdSection')
- AND CAST(per.IdPromotion AS TEXT) = sqlpage.cookie('IdPromotion')
- AND ($admin = '1' OR equ.IdDoyenne = CAST($iddoy AS INTEGER))
-  
+  WHERE CAST(per.IdSection   AS TEXT) = sqlpage.cookie('IdSection')
+    AND CAST(per.IdPromotion AS TEXT) = sqlpage.cookie('IdPromotion')
+    AND ($admin = '1' OR equ.IdDoyenne = CAST($iddoy AS INTEGER))
 )
-SELECT kind,id,nom,prenom,groupe,
-GROUP_CONCAT(sac.NomSacrement )AS accompagnement
+SELECT cte.kind, cte.id, cte.nom, cte.prenom, cte.groupe, cte.deja_venu,
+       GROUP_CONCAT(sac.NomSacrement, ', ') AS accompagnement
 FROM cte
-LEFT JOIN Demander dem  ON dem.idPersonne = cte.id
-  LEFT JOIN Sacrement sac ON sac.IdSacrement = dem.IdSacrement
-GROUP BY kind,Id,nom,prenom,groupe
-ORDER BY upper(nom);
+LEFT JOIN Demander  dem ON dem.IdPersonne  = cte.id
+LEFT JOIN Sacrement sac ON sac.IdSacrement = dem.IdSacrement
+GROUP BY cte.kind, cte.id, cte.nom, cte.prenom, cte.groupe, cte.deja_venu
+ORDER BY cte.deja_venu DESC,
+         upper(cte.nom),
+         upper(cte.prenom);
