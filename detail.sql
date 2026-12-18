@@ -250,6 +250,13 @@ select
     'printer' as icon,
     'dark'           as color,
     'Imprimer'           as tooltip;	
+
+select 
+    '/detail_print_enveloppe.sql?id=' || $id                 as link,
+    TRUE                as narrow,
+    'mail' as icon,
+    'dark'           as color,
+    'Imprimer une enveloppe'           as tooltip;	
 	
 SELECT 'datagrid' AS component, '🫴 Accompagnement' AS title;
 
